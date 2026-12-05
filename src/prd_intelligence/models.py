@@ -51,7 +51,7 @@ class AnalystReport(BaseModel):
 
 
 class EngineeringOutput(BaseModel):
-    final_prd: str
+    final_prd: str = Field(min_length=1)
     requirements: list[RequirementRecord]
     unresolved_tbcs: list[str] = Field(default_factory=list)
     proposed_items: list[str] = Field(default_factory=list)

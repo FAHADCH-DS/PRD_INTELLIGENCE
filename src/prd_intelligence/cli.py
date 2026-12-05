@@ -1,12 +1,91 @@
 import argparse
+import json
+import sys
+from pathlib import Path
+
+from .workflow import HumanClarificationRequired, build_pipeline
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Analyze and improve a PRD")
-    parser.add_argument("input", type=str, help="Path to a plain-text PRD")
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Analyze, improve, and validate a product requirements document."
+    )
+    parser.add_argument("input", type=Path, help="Path to a plain-text PRD")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="Path for the improved Markdown PRD (default: <input>.improved.md).",
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        help="Path for the JSON analysis report (default: next to the output).",
+    )
+    args = parser.parse_args(argv)
 
-    with open(args.input, "r", encoding="utf-8") as source:
-        prd = source.read()
+    input_path = args.input.resolve()
+    output_path = (
+        args.output or input_path.with_name(f"{input_path.stem}.improved.md")
+    ).resolve()
+    report_path = (args.report or output_path.with_suffix(".report.json")).resolve()
+    if input_path in (output_path, report_path):
+        parser.error("Output and report paths must not overwrite the input PRD.")
+    if output_path == report_path:
+        parser.error("The PRD output and JSON report must use different paths.")
 
-    print(f"Loaded {len(prd)} characters. Configure an LLM provider before running the pipeline.")
+    try:
+        prd = input_path.read_text(encoding="utf-8")
+        pipeline = build_pipeline()
+        answers: list[dict[str, str]] = []
+        for _ in range(3):
+            try:
+                result = pipeline.invoke(
+                    {"original_prd": prd, "clarification_answers": answers}
+                )
+                break
+            except HumanClarificationRequired as exc:
+                print("\nStakeholder clarification is required:")
+                if not sys.stdin.isatty():
+                    questions = "\n".join(f"- {question}" for question in exc.questions)
+                    raise RuntimeError(
+                        "Cannot answer clarification questions in non-interactive "
+                        f"mode:\n{questions}"
+                    ) from exc
+                for question in exc.questions:
+                    answer = input(f"\n{question}\nAnswer: ").strip()
+                    answers.append({"question": question, "answer": answer})
+        else:
+            raise RuntimeError(
+                "The Analyst still needs clarification after three attempts."
+            )
+
+        engineering = result["engineer_output"]
+        validation = result["validator_result"]
+        report = {
+            "analyst_report": result["analyst_report"].model_dump(mode="json"),
+            "engineering_output": engineering.model_dump(mode="json"),
+            "validation_result": validation.model_dump(mode="json"),
+            "rounds": result["round"],
+            "human_escalation": result.get("human_escalation", []),
+        }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(engineering.final_prd, encoding="utf-8")
+        report_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"prd-intelligence: error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+    print(f"Improved PRD: {output_path}")
+    print(f"Analysis report: {report_path}")
+    print(f"Validation score: {validation.score:g}/100")
+    if result.get("human_escalation"):
+        print("Human review is required:")
+        for item in result["human_escalation"]:
+            print(f"- {item}")
+        raise SystemExit(1)
+    print("Validation passed.")
