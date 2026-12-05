@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "issue.schema.json",
+  "type": "object",
+  "required": ["source_location", "issue_type", "severity", "description", "suggestion"],
+  "properties": {
+    "requirement_id": {"type": ["string", "null"]},
+    "source_location": {"type": "string"},
+    "issue_type": {"enum": ["ambiguity", "completeness", "verifiability", "atomicity", "consistency", "feasibility", "authority", "traceability", "exceptions", "terminology"]},
+    "severity": {"enum": ["blocker", "high", "medium", "low"]},
+    "description": {"type": "string"},
+    "suggestion": {"type": "string"}
+  },
+  "additionalProperties": false
+}

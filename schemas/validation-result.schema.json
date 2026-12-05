@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ValidationResult",
+  "type": "object",
+  "required": ["passed", "score", "issue_ids", "unsupported_assumptions", "unresolved_tbcs"],
+  "properties": {
+    "passed": {"type": "boolean"},
+    "score": {"type": "number", "minimum": 0, "maximum": 100},
+    "issue_ids": {"type": "array", "items": {"type": "string"}},
+    "unsupported_assumptions": {"type": "array", "items": {"type": "string"}},
+    "unresolved_tbcs": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

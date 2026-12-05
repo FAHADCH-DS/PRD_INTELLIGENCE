@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EngineeringOutput",
+  "type": "object",
+  "required": ["final_prd", "requirements", "unresolved_tbcs", "proposed_items"],
+  "properties": {
+    "final_prd": {"type": "string"},
+    "requirements": {"type": "array", "items": {"type": "object"}},
+    "unresolved_tbcs": {"type": "array", "items": {"type": "string"}},
+    "proposed_items": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

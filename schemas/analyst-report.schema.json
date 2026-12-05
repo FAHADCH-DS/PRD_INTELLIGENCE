@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AnalystReport",
+  "type": "object",
+  "required": ["issues", "missing_sections", "clarification_questions", "vague_terms"],
+  "properties": {
+    "issues": {"type": "array", "items": {"$ref": "issue.schema.json"}},
+    "missing_sections": {"type": "array", "items": {"type": "string"}},
+    "clarification_questions": {"type": "array", "items": {"type": "string"}},
+    "vague_terms": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}
