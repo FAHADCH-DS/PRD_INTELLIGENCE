@@ -84,7 +84,7 @@ def test_gemini_setup_saves_key_outside_project(monkeypatch, tmp_path):
     assert settings == {
         "api_key": "local-test-key",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
     }
 
 

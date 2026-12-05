@@ -18,7 +18,7 @@ def main() -> None:
     settings = {
         "api_key": api_key,
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
     }
     path.write_text(
         json.dumps(settings, indent=2) + "\n",

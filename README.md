@@ -30,7 +30,7 @@ To configure Gemini, create a free API key in [Google AI Studio](https://aistudi
 .\.venv\Scripts\python.exe -m prd_intelligence.configure_gemini
 ```
 
-The key is entered with hidden input and saved outside the project in your Windows user profile, not in Git or the project files. After setup, run the CLI as usual. Compatible hosted providers and local servers can instead be configured with the `PRD_INTELLIGENCE_API_KEY`, `PRD_INTELLIGENCE_BASE_URL`, and `PRD_INTELLIGENCE_MODEL` environment variables. The base URL should be the API root, typically ending in `/v1`.
+The key is entered with hidden input and saved outside the project in your Windows user profile, not in Git or the project files. The Gemini setup uses the `gemini-3.5-flash-lite` model. After setup, run the CLI as usual. Compatible hosted providers and local servers can instead be configured with the `PRD_INTELLIGENCE_API_KEY`, `PRD_INTELLIGENCE_BASE_URL`, and `PRD_INTELLIGENCE_MODEL` environment variables. The base URL should be the API root, typically ending in `/v1`.
 
 Optional: set `PRD_INTELLIGENCE_TIMEOUT` to change the request timeout in seconds (default: `120`).
 
