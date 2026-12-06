@@ -5,11 +5,13 @@ A Python/LangGraph pipeline that analyzes, improves, and independently validates
 ## What it does
 
 1. **Analyst** checks PRD quality, completeness, authority, testability, traceability, and ambiguity.
-2. **Clarification gate** prevents the CLI from guessing when stakeholders must supply facts. The web app still produces a draft and flags unavailable facts as `[TBC - stakeholder]` for review.
-3. **Engineer** produces a structured PRD and requirement records while preserving traceability.
-4. **Validator** independently scores the original and final PRDs. Failed validation gets up to three engineering rounds before human escalation.
+2. **Clarification gate** asks only when the source has genuinely ambiguous or conflicting intent. Missing facts do not block drafting; they remain `[TBC - stakeholder]`.
+3. **Engineer** produces a complete PRD, refines requirements, and records exact source text, locations, changes, and lineage.
+4. **Validator** independently compares source statements with refined requirements, reports semantic mismatches, and sends them through up to three correction rounds. The application calculates the weighted score deterministically from the validator's issue categories.
 
-The pipeline uses Pydantic contracts for agent output, analyzes long source documents in bounded chunks, and marks proposed or unresolved content rather than inventing approved business rules.
+The Analyst creates a source-ordered inventory with exact quotes and classifications; the application verifies those quotes against the extracted PRD and assigns stable source IDs and locations. The analyst classifies findings as ambiguous, missing, incorrect, or conflicting. The web results show findings with source locations and suggested improvements. The Engineer produces a complete standalone PRD and a detailed traceability register; the pipeline renders the register into the final document and normalizes recognized section headings. Deterministic checks detect missing/invalid lineage, altered source quotes, untraceable additions, and requirements marked as not meaning-preserving. Agent 3 receives the structured inventory, refined requirements, dispositions, and those checks for an independent semantic comparison.
+
+These controls improve auditability and catch many omissions, but LLM extraction and semantic comparison cannot guarantee perfect fidelity. Review the source inventory, flagged findings, unresolved `[TBC - stakeholder]` items, OCR text, and generated PRD before treating it as approved.
 
 ## Requirements
 
@@ -42,11 +44,13 @@ Start the browser interface from the project folder:
 prd-intelligence-web
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765), choose a text-based PRD PDF, and select **Analyze and create improved PDF**. The web app follows the documented PRD rules and returns a draft in one run; it does not stop to ask about ordinary details absent from the source. It marks those details `[TBC - stakeholder]` and lists them for review rather than inventing answers. Download the newly typeset improved PRD PDF and its JSON analysis report from the results page. The PDF includes the validation score and any items needing stakeholder review. The server binds to loopback only and processes uploaded files in memory; it does not save the source PDF or generated files to disk.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765), choose a text-based or scanned PRD PDF, and select **Analyze and create improved PDF**. Selectable text is extracted directly; image-only pages are rendered and OCR'd locally on your computer using the default English/Chinese models. The OCR models run locally and do not send page images to a third party. OCR can misread text and flatten tables, so the results page and generated PDF identify OCR-processed pages and require those results to be checked against the source. Missing facts are marked `[TBC - stakeholder]` and do not block drafting. Deterministic lineage checks flag newly introduced numeric values, including values followed by a TBC marker. If a genuine ambiguity or contradiction would require guessing, the app saves the run and asks for stakeholder clarification before continuing. Incomplete runs appear under **Resume a saved analysis** and can continue without re-uploading or re-running completed stages. Download the newly typeset improved PRD PDF and its JSON analysis report from the results page. The PDF includes the validation score and any items needing review. The server binds to loopback only and does not save uploaded PDF bytes.
 
-PDF input is limited to 10 MB, 250 pages, and 500,000 extracted characters. The input must contain selectable text on every page. Scanned or image-only pages require OCR before upload. Output is a clean, newly typeset PDF; it does not preserve the source PDF's original layout or graphics.
+To support resume, extracted PRD text, clarification metadata, and workflow outputs are retained in a local SQLite database at `%APPDATA%\prd-intelligence\runs.sqlite3` on Windows (or the user data directory on other platforms). The database is local and is not encrypted; access is governed by the operating system's user-file permissions. If a model or workflow error stops a run, it is marked failed and remains available to retry from its last completed checkpoint. Extracted text is also sent to the configured Gemini API for analysis. Do not upload confidential information unless permitted by your organization.
 
-The PDF text is sent to the configured model API for analysis and improvement. Do not upload confidential information unless permitted by your organization. Review the validation result and any stakeholder escalations before treating the generated document as approved or correct.
+PDF input is limited to 10 MB, 250 pages, and 500,000 extracted or OCR'd characters. Low-confidence OCR and pages with no recognized text are flagged for stakeholder review; if no readable text is found in the document, analysis stops with an actionable error. The first scanned PDF can take longer while the local OCR engine initializes. Output is a clean, newly typeset PDF; it does not preserve the source PDF's original layout or graphics.
+
+Extracted/OCR'd text is sent to the configured model API for analysis and improvement; original page images remain local. OCR currently uses English/Chinese models. Do not upload confidential information unless permitted by your organization. Review OCR-derived text, the validation result, and any stakeholder escalations before treating the generated document as approved or correct.
 
 ## Run from the command line
 
@@ -54,13 +58,19 @@ The PDF text is sent to the configured model API for analysis and improvement. D
 prd-intelligence .\input-prd.pdf
 ```
 
-The CLI accepts text files and text-based PDFs. By default, it writes `input-prd.improved.pdf` and `input-prd.improved.report.json` beside the input. To save Markdown instead:
+The CLI accepts text files and text-based or scanned PDFs. Scanned pages are OCR'd locally using the same English/Chinese models as the web app, and the JSON report records extraction details and review warnings. By default, it writes `input-prd.improved.pdf` and `input-prd.improved.report.json` beside the input. To save Markdown instead:
 
 ```powershell
 prd-intelligence .\input-prd.pdf --output .\improved-prd.md --report .\analysis.json
 ```
 
-The CLI asks clarification questions interactively. It writes the improved PRD and JSON report even when validation needs human review, then exits with a non-zero status for unresolved escalation or errors.
+Missing facts are marked `[TBC - stakeholder]` and do not block generation. For blocking ambiguity or conflict, the CLI asks for clarification interactively; if run non-interactively, it saves the run and prints instructions to resume it in an interactive terminal. Every run prints a run ID. To resume an incomplete run:
+
+```powershell
+prd-intelligence --resume <run-id>
+```
+
+The CLI writes the improved PRD and JSON report even when validation or OCR requires human review, then exits with a non-zero status for unresolved escalation or errors. Intermediate agent state and extracted text are retained in the same local SQLite database described above; uploaded PDF bytes are not retained.
 
 ## Development
 

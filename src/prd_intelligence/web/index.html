@@ -77,6 +77,16 @@
         font: 14px system-ui, "Segoe UI", sans-serif;
       }
 
+      select {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1px solid #536176;
+        border-radius: 8px;
+        padding: 10px;
+        background: #1a2230;
+        color: #fff;
+      }
+
       pre {
         max-height: 500px;
         overflow: auto;
@@ -99,27 +109,54 @@
       .small {
         font-size: 13px;
       }
+
+      .finding-group {
+        border-top: 1px solid #344155;
+        margin-top: 16px;
+        padding-top: 4px;
+      }
+
+      .finding-group li {
+        margin: 12px 0;
+        line-height: 1.5;
+      }
     </style>
   </head>
   <body>
     <main>
       <h1>PRD Intelligence <span class="tag">· Local</span></h1>
       <p>
-        Upload a text-based PDF requirements document. The app extracts its text,
-        analyzes and improves the PRD, then creates a clean, newly typeset PDF.
-        Scanned/image-only pages need OCR before upload.
+        Upload a text-based or scanned PDF requirements document. Scanned pages
+        are recognized locally with English/Chinese OCR before the PRD is
+        analyzed. OCR can misread text and tables; check it against the original.
       </p>
       <p class="box">
-        This interface is only available on this computer. The PDF text is sent
-        to the configured Gemini API for analysis; it is not saved by this local
-        app. Do not upload confidential information unless permitted by your
-        organization.
+        This interface is only available on this computer. Uploaded PDF bytes
+        are not saved. Extracted PRD text, agent results, clarifications, and
+        workflow checkpoints are saved in a local database under your user
+        profile so an incomplete analysis can be resumed. Extracted text is also
+        sent to the configured Gemini API for analysis. Do not upload
+        confidential information unless permitted by your organization.
       </p>
-      <p>Missing source facts will be marked <code>[TBC - stakeholder]</code> and listed for review. The app creates a draft without asking you to repeat the project's documented PRD rules.</p>
+      <p>Missing facts are marked <code>[TBC - stakeholder]</code> and do not block the draft. The app asks questions only when the source has genuinely ambiguous or conflicting intent; it never guesses which meaning you intended.</p>
+
+      <section class="box" aria-labelledby="saved-runs-title">
+        <h2 id="saved-runs-title">Resume a saved analysis</h2>
+        <label for="saved-runs">Incomplete PRD analyses</label>
+        <select id="saved-runs">
+          <option value="">No saved runs loaded</option>
+        </select>
+        <button id="resume-saved-run" type="button">Load selected analysis</button>
+      </section>
 
       <form id="upload-form">
         <label for="pdf-file">Choose your PRD PDF (maximum 10 MB)</label>
         <input id="pdf-file" name="file" type="file" accept=".pdf,application/pdf" required>
+        <section id="clarification-panel" class="box hidden" aria-labelledby="clarification-title">
+          <h2 id="clarification-title">Clarification needed</h2>
+          <p>Answer these blocking ambiguities to continue. Missing details that are not ambiguous are marked <code>[TBC - stakeholder]</code> in the draft.</p>
+          <div id="clarification-list"></div>
+        </section>
         <button id="analyze" type="submit">Analyze and create improved PDF</button>
       </form>
 
@@ -131,6 +168,12 @@
           <h2 id="results-title">Validation results</h2>
           <p id="score"></p>
           <p id="escalations"></p>
+          <p id="ocr-summary" class="small hidden" role="status" aria-live="polite"></p>
+        </div>
+        <div id="findings" class="box" aria-labelledby="findings-title">
+          <h2 id="findings-title">Sample-based quality findings</h2>
+          <p id="findings-summary"></p>
+          <div id="finding-groups"></div>
         </div>
         <button id="download-pdf" type="button">Download improved PDF</button>
         <button id="download-report" type="button">Download analysis report</button>
@@ -146,13 +189,246 @@
       const status = document.getElementById("status");
       const error = document.getElementById("error");
       const results = document.getElementById("results");
+      const clarificationPanel = document.getElementById("clarification-panel");
+      const clarificationList = document.getElementById("clarification-list");
+      const savedRuns = document.getElementById("saved-runs");
+      const resumeButton = document.getElementById("resume-saved-run");
       let lastResult = null;
+      let activeRunId = "";
+      let preferredRunId = "";
+      let clarificationControls = [];
+      const analyzeButtonLabel = "Analyze and create improved PDF";
 
       fileInput.addEventListener("change", () => {
         lastResult = null;
+        activeRunId = "";
+        preferredRunId = "";
+        fileInput.required = true;
+        clarificationControls = [];
+        clarificationPanel.classList.add("hidden");
+        analyzeButton.textContent = analyzeButtonLabel;
         results.classList.add("hidden");
         error.textContent = "";
         status.textContent = "";
+      });
+
+      function renderClarificationQuestions(questions) {
+        clarificationControls = [];
+        clarificationList.replaceChildren();
+        for (const [index, question] of questions.entries()) {
+          const fieldset = document.createElement("fieldset");
+          fieldset.className = "finding-group";
+          const legend = document.createElement("legend");
+          legend.textContent =
+            `${question.question_id} · Requirement ${question.requirement_id}`;
+          fieldset.appendChild(legend);
+
+          for (const text of [
+            `Question: ${question.question}`,
+            `Why this is needed: ${question.why_needed}`,
+            `Unresolved information: ${question.ambiguity_or_missing_information}`,
+          ]) {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = text;
+            fieldset.appendChild(paragraph);
+          }
+          if (question.suggested_answer_options.length) {
+            const options = document.createElement("p");
+            options.textContent =
+              `Suggested options: ${question.suggested_answer_options.join("; ")}`;
+            fieldset.appendChild(options);
+          }
+
+          const answer = document.createElement("textarea");
+          answer.id = `clarification-answer-${index}`;
+          answer.placeholder = "Enter the stakeholder's intended meaning";
+          const label = document.createElement("label");
+          label.htmlFor = answer.id;
+          label.textContent = "Stakeholder answer";
+          fieldset.append(label, answer);
+
+          let skip = null;
+          if (question.skippable) {
+            skip = document.createElement("input");
+            skip.type = "checkbox";
+            skip.id = `skip-question-${index}`;
+            const skipLabel = document.createElement("label");
+            skipLabel.htmlFor = skip.id;
+            skipLabel.textContent = "Skip and keep this requirement unresolved";
+            fieldset.append(skip, skipLabel);
+          }
+          clarificationList.appendChild(fieldset);
+          clarificationControls.push({ question, answer, skip });
+        }
+        clarificationPanel.classList.remove("hidden");
+        analyzeButton.textContent = "Submit answers and continue";
+      }
+
+      function showClarificationResult(result) {
+        activeRunId = result.run_id;
+        preferredRunId = activeRunId;
+        fileInput.required = false;
+        renderClarificationQuestions(result.questions);
+        status.textContent =
+          `Saved as run ${activeRunId}. Answer the blocking ambiguity questions ` +
+          "or skip a question to leave it unresolved.";
+        refreshSavedRuns().catch((refreshError) => {
+          error.textContent = refreshError.message;
+        });
+      }
+
+      async function postJson(url, payload) {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || `Request failed (${response.status}).`);
+        }
+        return result;
+      }
+
+      async function refreshSavedRuns() {
+        const response = await fetch("/api/runs");
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || `Request failed (${response.status}).`);
+        }
+        savedRuns.replaceChildren();
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = result.runs.length
+          ? "Choose an incomplete analysis"
+          : "No incomplete analyses";
+        savedRuns.appendChild(placeholder);
+        for (const run of result.runs) {
+          const option = document.createElement("option");
+          option.value = run.run_id;
+          const runState = run.status === "awaiting_clarification"
+            ? "blocking question"
+            : run.status === "failed"
+              ? "failed · retry available"
+              : "incomplete";
+          option.textContent = `${run.source_filename} · ${runState} · ${run.updated_at}`;
+          option.title = run.last_error || "";
+          savedRuns.appendChild(option);
+        }
+        if (result.runs.some((run) => run.run_id === preferredRunId)) {
+          savedRuns.value = preferredRunId;
+        }
+      }
+
+      function renderCompleteResult(result) {
+        lastResult = result;
+        activeRunId = "";
+        preferredRunId = "";
+        fileInput.required = true;
+        clarificationControls = [];
+        clarificationPanel.classList.add("hidden");
+        analyzeButton.textContent = analyzeButtonLabel;
+        document.getElementById("score").textContent =
+          `Score: ${result.validation_result.score}/100 — ` +
+          (result.requires_human_review ? "human review required" : "validation passed");
+        document.getElementById("escalations").textContent =
+          result.human_escalation.length
+            ? `Needs human review: ${result.human_escalation.join("; ")}`
+            : "No human-review items were reported.";
+        const ocrSummary = document.getElementById("ocr-summary");
+        const extraction = result.source_extraction || { warnings: [] };
+        if (extraction.warnings.length) {
+          ocrSummary.textContent = extraction.warnings.join(" ");
+          ocrSummary.classList.remove("hidden");
+        } else {
+          ocrSummary.textContent = "";
+          ocrSummary.classList.add("hidden");
+        }
+        const issues = result.analyst_report.issues;
+        document.getElementById("findings-summary").textContent =
+          issues.length
+            ? `${issues.length} finding(s) classified as ambiguous, missing, incorrect, or conflicting.`
+            : "No issues were identified by the analyst.";
+        const findingGroups = document.getElementById("finding-groups");
+        findingGroups.replaceChildren();
+        const defectTypes = [
+          ["ambiguous", "Ambiguous"],
+          ["missing", "Missing"],
+          ["incorrect", "Incorrect"],
+          ["conflicting", "Conflicting"],
+        ];
+        for (const [type, label] of defectTypes) {
+          const matches = issues.filter((issue) => issue.defect_type === type);
+          if (!matches.length) continue;
+          const group = document.createElement("section");
+          group.className = "finding-group";
+          const heading = document.createElement("h3");
+          heading.textContent = `${label} (${matches.length})`;
+          group.appendChild(heading);
+          const list = document.createElement("ul");
+          for (const issue of matches) {
+            const item = document.createElement("li");
+            const details = [
+              `Issue ID: ${issue.issue_id}`,
+              `Category: ${issue.issue_type} · Severity: ${issue.severity}`,
+              `Source: ${issue.source_location}`,
+              `Original text: ${issue.original_text ?? "No exact text; this is a missing item."}`,
+              `Finding: ${issue.description}`,
+              `Business impact: ${issue.business_impact}`,
+              `Technical impact: ${issue.technical_impact}`,
+              `Suggested resolution: ${issue.suggestion}`,
+              `Unresolved stakeholder decision: ${issue.stakeholder_clarification_required ? "Yes; marked for review" : "No"}`,
+            ];
+            if (issue.requirement_id) {
+              details.splice(1, 0, `Requirement ID: ${issue.requirement_id}`);
+            }
+            for (const detail of details) {
+              const paragraph = document.createElement("p");
+              paragraph.textContent = detail;
+              item.appendChild(paragraph);
+            }
+            list.appendChild(item);
+          }
+          group.appendChild(list);
+          findingGroups.appendChild(group);
+        }
+        document.getElementById("preview").textContent =
+          result.engineering_output.final_prd;
+        results.classList.remove("hidden");
+        status.textContent =
+          "Processing complete. Review the validation status before using the PDF.";
+        results.focus();
+        refreshSavedRuns().catch((refreshError) => {
+          error.textContent = refreshError.message;
+        });
+      }
+
+      resumeButton.addEventListener("click", async () => {
+        const runId = savedRuns.value;
+        if (!runId) {
+          error.textContent = "Choose an incomplete analysis to resume.";
+          return;
+        }
+        error.textContent = "";
+        resumeButton.disabled = true;
+        status.textContent = "Restoring the saved analysis...";
+        try {
+          const result = await postJson(`/api/runs/${runId}/resume`, {
+            answers: [],
+          });
+          if (result.status === "clarification") {
+            showClarificationResult(result);
+          } else if (result.status === "complete") {
+            renderCompleteResult(result);
+          } else {
+            throw new Error("The saved analysis did not complete. Please retry.");
+          }
+        } catch (requestError) {
+          error.textContent = requestError.message;
+          status.textContent = "";
+        } finally {
+          resumeButton.disabled = false;
+        }
       });
 
       function downloadFile(filename, bytes, type) {
@@ -169,47 +445,58 @@
         error.textContent = "";
         results.classList.add("hidden");
         const file = fileInput.files[0];
-        if (!file) {
+        if (!activeRunId && !file) {
           error.textContent = "Choose a PDF file first.";
           return;
         }
-        if (!file.name.toLowerCase().endsWith(".pdf")) {
+        if (!activeRunId && file && !file.name.toLowerCase().endsWith(".pdf")) {
           error.textContent = "The selected file must have a .pdf extension.";
           return;
         }
 
-        const formData = new FormData();
-        formData.append("file", file);
-        analyzeButton.disabled = true;
-        status.textContent = "Analyzing the PDF. This may take a few minutes...";
-        try {
-          const response = await fetch("/api/analyze", {
-            method: "POST",
-            body: formData,
+        const answers = [];
+        for (const control of clarificationControls) {
+          const skipped = Boolean(control.skip && control.skip.checked);
+          const answer = control.answer.value.trim();
+          if (!skipped && !answer) {
+            error.textContent =
+              `Answer or skip ${control.question.question_id} before continuing.`;
+            return;
+          }
+          answers.push({
+            question_id: control.question.question_id,
+            answer: skipped ? null : answer,
+            skipped,
           });
-          const result = await response.json();
-          if (!response.ok) {
-            throw new Error(result.error || `Request failed (${response.status}).`);
+        }
+
+        analyzeButton.disabled = true;
+        status.textContent = activeRunId
+          ? "Applying the stakeholder answers and continuing the analysis..."
+          : "Reading the PDF and checking for scanned pages. Local OCR and analysis may take a few minutes...";
+        try {
+          let result;
+          if (activeRunId) {
+            result = await postJson(`/api/runs/${activeRunId}/resume`, { answers });
+          } else {
+            const formData = new FormData();
+            formData.append("file", file);
+            const response = await fetch("/api/analyze", {
+              method: "POST",
+              body: formData,
+            });
+            result = await response.json();
+            if (!response.ok) {
+              throw new Error(result.error || `Request failed (${response.status}).`);
+            }
           }
           if (result.status === "clarification") {
-            throw new Error(
-              `Draft could not be generated. Review these questions: ${result.questions.join("; ")}`,
-            );
+            showClarificationResult(result);
+          } else if (result.status === "complete") {
+            renderCompleteResult(result);
+          } else {
+            throw new Error("The analysis did not complete. Please retry.");
           }
-
-          lastResult = result;
-          document.getElementById("score").textContent =
-            `Score: ${result.validation_result.score}/100 — ` +
-            (result.requires_human_review ? "human review required" : "validation passed");
-          document.getElementById("escalations").textContent =
-            result.human_escalation.length
-              ? `Needs human review: ${result.human_escalation.join("; ")}`
-              : "No human-review items were reported.";
-          document.getElementById("preview").textContent =
-            result.engineering_output.final_prd;
-          results.classList.remove("hidden");
-          status.textContent = "Processing complete. Review the validation status before using the PDF.";
-          results.focus();
         } catch (requestError) {
           error.textContent = requestError.message;
           status.textContent = "";
@@ -218,13 +505,20 @@
         }
       });
 
+      refreshSavedRuns().catch((requestError) => {
+        error.textContent = requestError.message;
+      });
+
       document.getElementById("download-pdf").addEventListener("click", () => {
         const binary = atob(lastResult.improved_pdf_base64);
         const bytes = new Uint8Array(binary.length);
         for (let index = 0; index < binary.length; index += 1) {
           bytes[index] = binary.charCodeAt(index);
         }
-        const outputName = lastResult.source_filename.replace(/\.pdf$/i, ".improved.pdf");
+        const sourceName = lastResult.source_filename;
+        const outputName = /\.pdf$/i.test(sourceName)
+          ? sourceName.replace(/\.pdf$/i, ".improved.pdf")
+          : `${sourceName}.improved.pdf`;
         downloadFile(outputName, bytes, "application/pdf");
       });
 

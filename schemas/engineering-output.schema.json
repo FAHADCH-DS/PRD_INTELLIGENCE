@@ -1,13 +1,212 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "PrioritySource": {
+      "enum": [
+        "stakeholder-confirmed",
+        "AI-suggested",
+        "TBC - stakeholder"
+      ],
+      "title": "PrioritySource",
+      "type": "string"
+    },
+    "RequirementDisposition": {
+      "enum": [
+        "retained",
+        "merged",
+        "split",
+        "replaced",
+        "rejected",
+        "duplicate"
+      ],
+      "title": "RequirementDisposition",
+      "type": "string"
+    },
+    "RequirementDispositionRecord": {
+      "properties": {
+        "original_requirement_id": {
+          "minLength": 1,
+          "title": "Original Requirement Id",
+          "type": "string"
+        },
+        "disposition": {
+          "$ref": "#/$defs/RequirementDisposition"
+        },
+        "resulting_requirement_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Resulting Requirement Ids",
+          "type": "array"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "original_requirement_id",
+        "disposition",
+        "resulting_requirement_ids",
+        "rationale"
+      ],
+      "title": "RequirementDispositionRecord",
+      "type": "object"
+    },
+    "RequirementRecord": {
+      "properties": {
+        "requirement_id": {
+          "minLength": 1,
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "classification": {
+          "$ref": "#/$defs/StatementClassification"
+        },
+        "requirement": {
+          "minLength": 1,
+          "title": "Requirement",
+          "type": "string"
+        },
+        "priority": {
+          "default": "TBC - stakeholder",
+          "enum": [
+            "Must",
+            "Should",
+            "Could",
+            "Won't",
+            "TBC - stakeholder"
+          ],
+          "title": "Priority",
+          "type": "string"
+        },
+        "priority_source": {
+          "$ref": "#/$defs/PrioritySource",
+          "default": "TBC - stakeholder"
+        },
+        "original_requirement_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Original Requirement Ids",
+          "type": "array"
+        },
+        "source_location": {
+          "minLength": 1,
+          "title": "Source Location",
+          "type": "string"
+        },
+        "source_text": {
+          "minLength": 1,
+          "title": "Source Text",
+          "type": "string"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "verification_method": {
+          "minLength": 1,
+          "title": "Verification Method",
+          "type": "string"
+        },
+        "changes_made": {
+          "minLength": 1,
+          "title": "Changes Made",
+          "type": "string"
+        },
+        "meaning_preserved": {
+          "title": "Meaning Preserved",
+          "type": "boolean"
+        },
+        "stakeholder_confirmation_required": {
+          "title": "Stakeholder Confirmation Required",
+          "type": "boolean"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "requirement_id",
+        "classification",
+        "requirement",
+        "source_location",
+        "source_text",
+        "acceptance_criteria",
+        "verification_method",
+        "changes_made",
+        "meaning_preserved",
+        "stakeholder_confirmation_required"
+      ],
+      "title": "RequirementRecord",
+      "type": "object"
+    },
+    "StatementClassification": {
+      "enum": [
+        "functional_requirement",
+        "non_functional_requirement",
+        "business_rule",
+        "constraint",
+        "assumption",
+        "suggestion",
+        "background",
+        "explanatory",
+        "other"
+      ],
+      "title": "StatementClassification",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "final_prd": {
+      "minLength": 1,
+      "title": "Final Prd",
+      "type": "string"
+    },
+    "requirements": {
+      "items": {
+        "$ref": "#/$defs/RequirementRecord"
+      },
+      "title": "Requirements",
+      "type": "array"
+    },
+    "requirement_dispositions": {
+      "items": {
+        "$ref": "#/$defs/RequirementDispositionRecord"
+      },
+      "title": "Requirement Dispositions",
+      "type": "array"
+    },
+    "unresolved_tbcs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unresolved Tbcs",
+      "type": "array"
+    },
+    "proposed_items": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Proposed Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "final_prd",
+    "requirements",
+    "requirement_dispositions"
+  ],
   "title": "EngineeringOutput",
   "type": "object",
-  "required": ["final_prd", "requirements", "unresolved_tbcs", "proposed_items"],
-  "properties": {
-    "final_prd": {"type": "string"},
-    "requirements": {"type": "array", "items": {"type": "object"}},
-    "unresolved_tbcs": {"type": "array", "items": {"type": "string"}},
-    "proposed_items": {"type": "array", "items": {"type": "string"}}
-  },
-  "additionalProperties": false
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

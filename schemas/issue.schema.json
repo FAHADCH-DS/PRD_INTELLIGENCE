@@ -1,15 +1,124 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "issue.schema.json",
-  "type": "object",
-  "required": ["source_location", "issue_type", "severity", "description", "suggestion"],
-  "properties": {
-    "requirement_id": {"type": ["string", "null"]},
-    "source_location": {"type": "string"},
-    "issue_type": {"enum": ["ambiguity", "completeness", "verifiability", "atomicity", "consistency", "feasibility", "authority", "traceability", "exceptions", "terminology"]},
-    "severity": {"enum": ["blocker", "high", "medium", "low"]},
-    "description": {"type": "string"},
-    "suggestion": {"type": "string"}
+  "$defs": {
+    "DefectType": {
+      "enum": [
+        "ambiguous",
+        "missing",
+        "incorrect",
+        "conflicting"
+      ],
+      "title": "DefectType",
+      "type": "string"
+    },
+    "IssueSeverity": {
+      "enum": [
+        "blocker",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "IssueSeverity",
+      "type": "string"
+    },
+    "IssueType": {
+      "enum": [
+        "ambiguity",
+        "completeness",
+        "verifiability",
+        "atomicity",
+        "consistency",
+        "feasibility",
+        "authority",
+        "traceability",
+        "exceptions",
+        "terminology"
+      ],
+      "title": "IssueType",
+      "type": "string"
+    }
   },
-  "additionalProperties": false
+  "properties": {
+    "issue_id": {
+      "minLength": 1,
+      "title": "Issue Id",
+      "type": "string"
+    },
+    "requirement_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Requirement Id"
+    },
+    "source_location": {
+      "minLength": 1,
+      "title": "Source Location",
+      "type": "string"
+    },
+    "original_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Original Text"
+    },
+    "defect_type": {
+      "$ref": "#/$defs/DefectType"
+    },
+    "issue_type": {
+      "$ref": "#/$defs/IssueType"
+    },
+    "severity": {
+      "$ref": "#/$defs/IssueSeverity"
+    },
+    "description": {
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+    },
+    "business_impact": {
+      "minLength": 1,
+      "title": "Business Impact",
+      "type": "string"
+    },
+    "technical_impact": {
+      "minLength": 1,
+      "title": "Technical Impact",
+      "type": "string"
+    },
+    "suggestion": {
+      "minLength": 1,
+      "title": "Suggestion",
+      "type": "string"
+    },
+    "stakeholder_clarification_required": {
+      "title": "Stakeholder Clarification Required",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "issue_id",
+    "source_location",
+    "original_text",
+    "defect_type",
+    "issue_type",
+    "severity",
+    "description",
+    "business_impact",
+    "technical_impact",
+    "suggestion",
+    "stakeholder_clarification_required"
+  ],
+  "title": "Issue",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

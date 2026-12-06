@@ -1,14 +1,130 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "IssueType": {
+      "enum": [
+        "ambiguity",
+        "completeness",
+        "verifiability",
+        "atomicity",
+        "consistency",
+        "feasibility",
+        "authority",
+        "traceability",
+        "exceptions",
+        "terminology"
+      ],
+      "title": "IssueType",
+      "type": "string"
+    },
+    "SemanticFindingType": {
+      "enum": [
+        "missing_source_requirement",
+        "meaning_changed",
+        "condition_or_restriction_lost",
+        "unsupported_requirement",
+        "invalid_traceability",
+        "ambiguity_not_preserved",
+        "other"
+      ],
+      "title": "SemanticFindingType",
+      "type": "string"
+    },
+    "SemanticVerificationFinding": {
+      "properties": {
+        "finding_type": {
+          "$ref": "#/$defs/SemanticFindingType"
+        },
+        "source_requirement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Requirement Id"
+        },
+        "refined_requirement_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Refined Requirement Ids",
+          "type": "array"
+        },
+        "evidence": {
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        },
+        "required_correction": {
+          "minLength": 1,
+          "title": "Required Correction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding_type",
+        "evidence",
+        "required_correction"
+      ],
+      "title": "SemanticVerificationFinding",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "passed": {
+      "title": "Passed",
+      "type": "boolean"
+    },
+    "score": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Score",
+      "type": "number"
+    },
+    "issue_types": {
+      "items": {
+        "$ref": "#/$defs/IssueType"
+      },
+      "title": "Issue Types",
+      "type": "array"
+    },
+    "issue_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Issue Ids",
+      "type": "array"
+    },
+    "unsupported_assumptions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unsupported Assumptions",
+      "type": "array"
+    },
+    "unresolved_tbcs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unresolved Tbcs",
+      "type": "array"
+    },
+    "semantic_findings": {
+      "items": {
+        "$ref": "#/$defs/SemanticVerificationFinding"
+      },
+      "title": "Semantic Findings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "passed",
+    "score"
+  ],
   "title": "ValidationResult",
   "type": "object",
-  "required": ["passed", "score", "issue_ids", "unsupported_assumptions", "unresolved_tbcs"],
-  "properties": {
-    "passed": {"type": "boolean"},
-    "score": {"type": "number", "minimum": 0, "maximum": 100},
-    "issue_ids": {"type": "array", "items": {"type": "string"}},
-    "unsupported_assumptions": {"type": "array", "items": {"type": "string"}},
-    "unresolved_tbcs": {"type": "array", "items": {"type": "string"}}
-  },
-  "additionalProperties": false
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

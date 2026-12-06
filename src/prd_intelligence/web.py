@@ -1,20 +1,66 @@
 import argparse
 import base64
 import json
+import re
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
-from .pdf_io import MAX_PDF_BYTES, extract_prd_text, generate_prd_pdf
-from .workflow import HumanClarificationRequired, build_pipeline
+from .models import AnalystReport
+from .pdf_io import (
+    MAX_PDF_BYTES,
+    extract_pdf_document,
+    generate_prd_pdf,
+    ocr_review_warnings,
+    pdf_extraction_report,
+)
+from .storage import RunStore, StoredRun
+from .workflow import (
+    HumanClarificationRequired,
+    build_pipeline,
+    merge_clarification_answers,
+)
 
 MAX_REQUEST_BYTES = MAX_PDF_BYTES + 64 * 1024
 
 
+def get_run_store() -> RunStore:
+    return RunStore()
+
+
+def _decode_clarification_answers(
+    value: list[object],
+) -> list[dict[str, str | bool | None]]:
+    answers: list[dict[str, str | bool | None]] = []
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"question_id", "answer", "skipped"}
+            or not isinstance(item["question_id"], str)
+            or not item["question_id"].strip()
+            or not isinstance(item["skipped"], bool)
+        ):
+            raise ValueError("Clarification answers have an invalid format.")
+        answer = item["answer"]
+        if item["skipped"]:
+            if answer is not None:
+                raise ValueError("A skipped clarification cannot include an answer.")
+        elif not isinstance(answer, str) or not answer.strip():
+            raise ValueError("A clarification answer cannot be empty.")
+        answers.append(
+            {
+                "question_id": item["question_id"].strip(),
+                "answer": answer.strip() if isinstance(answer, str) else None,
+                "skipped": item["skipped"],
+            }
+        )
+    return answers
+
+
 def parse_pdf_upload(
     content_type: str, body: bytes
-) -> tuple[str, bytes, list[dict[str, str]]]:
+) -> tuple[str, bytes, list[dict[str, str | bool | None]]]:
     try:
         message = BytesParser(policy=policy.default).parsebytes(
             f"MIME-Version: 1.0\r\nContent-Type: {content_type}\r\n\r\n".encode("ascii")
@@ -28,7 +74,7 @@ def parse_pdf_upload(
 
     filename = ""
     pdf_bytes = b""
-    answers: list[dict[str, str]] = []
+    answers: list[dict[str, str | bool | None]] = []
     for part in message.iter_parts():
         name = part.get_param("name", header="content-disposition")
         value = part.get_payload(decode=True) or b""
@@ -45,14 +91,9 @@ def parse_pdf_upload(
                 decoded_answers = json.loads(value.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise ValueError("Clarification answers must be valid JSON.") from exc
-            if not isinstance(decoded_answers, list) or any(
-                not isinstance(answer, dict)
-                or not isinstance(answer.get("question"), str)
-                or not isinstance(answer.get("answer"), str)
-                for answer in decoded_answers
-            ):
+            if not isinstance(decoded_answers, list):
                 raise ValueError("Clarification answers have an invalid format.")
-            answers = decoded_answers
+            answers = _decode_clarification_answers(decoded_answers)
 
     if not filename or not pdf_bytes:
         raise ValueError("Choose a non-empty PDF file to upload.")
@@ -61,28 +102,169 @@ def parse_pdf_upload(
     return filename, pdf_bytes, answers
 
 
-def analyze_pdf(pdf_bytes: bytes, answers: list[dict[str, str]]) -> dict:
-    source_text = extract_prd_text(pdf_bytes)
+def analyze_pdf(
+    pdf_bytes: bytes,
+    answers: list[dict[str, str | bool | None]],
+    filename: str = "uploaded.pdf",
+    store: RunStore | None = None,
+) -> dict:
+    run_store = store or get_run_store()
+    extraction = extract_pdf_document(pdf_bytes)
+    ocr_warnings = ocr_review_warnings(extraction)
+    state: dict[str, object] = {
+        "original_prd": extraction.text,
+        "source_filename": filename,
+        "source_extraction": pdf_extraction_report(extraction, ocr_warnings),
+        "clarification_answers": answers,
+        "continue_on_clarifications": bool(answers),
+    }
+    run_id = run_store.create_run(filename, state)
+    state["run_id"] = run_id
+    run_store.save_checkpoint(run_id, state, next_stage="chunk")
     try:
-        result = build_pipeline().invoke(
-            {
-                "original_prd": source_text,
-                "clarification_answers": answers,
-                "continue_on_clarifications": True,
-            }
-        )
+        result = build_pipeline(run_store).invoke(state)
     except HumanClarificationRequired as exc:
-        return {"status": "clarification", "questions": exc.questions}
+        return {
+            "status": "clarification",
+            "run_id": run_id,
+            "questions": [
+                question.model_dump(mode="json") for question in exc.questions
+            ],
+        }
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        _mark_run_failed(run_id, run_store, exc)
+        raise
+    try:
+        return _complete_analysis(run_id, result, run_store)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        _mark_run_failed(run_id, run_store, exc)
+        raise
 
+
+def resume_saved_run(
+    run_id: str,
+    answers: list[dict[str, str | bool | None]],
+    store: RunStore | None = None,
+) -> dict:
+    run_store = store or get_run_store()
+    run = run_store.get_run(run_id)
+    if run is None:
+        raise LookupError(f"Saved PRD run not found: {run_id}")
+    if run.status == "completed":
+        if run.report is None:
+            raise ValueError("The completed PRD run has no saved report.")
+        return run.report
+
+    state = dict(run.state)
+    state.pop("last_error", None)
+    next_stage = run.next_stage
+    analyst_report = state.get("analyst_report")
+    invalid_analyst_checkpoint = next_stage not in {"chunk", "analyst", "done"} and (
+        not isinstance(analyst_report, AnalystReport)
+        or not analyst_report.source_statements
+    )
+    if invalid_analyst_checkpoint:
+        for key in (
+            "analyst_report",
+            "engineer_output",
+            "lineage_findings",
+            "validator_result",
+            "human_escalation",
+            "round",
+        ):
+            state.pop(key, None)
+        next_stage = "analyst" if state.get("chunks") else "chunk"
+    if next_stage == "done":
+        return _complete_analysis(run_id, state, run_store)
+    if (
+        not invalid_analyst_checkpoint
+        and run.status == "awaiting_clarification"
+        and not answers
+    ):
+        return _clarification_response(run)
+    if not invalid_analyst_checkpoint and run.status == "awaiting_clarification":
+        state = merge_clarification_answers(state, answers)
+        next_stage = state["resume_at"]
+    else:
+        if answers:
+            raise ValueError("Clarification answers require a run awaiting answers.")
+        if not invalid_analyst_checkpoint:
+            next_stage = run.next_stage
+        state["resume_at"] = next_stage
+
+    state["run_id"] = run_id
+    run_store.save_checkpoint(
+        run_id,
+        state,
+        next_stage=next_stage,
+        status="running",
+    )
+    try:
+        result = build_pipeline(run_store).invoke(state)
+    except HumanClarificationRequired:
+        updated_run = run_store.get_run(run_id)
+        if updated_run is None:
+            raise LookupError(f"Saved PRD run not found: {run_id}")
+        return _clarification_response(updated_run)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        _mark_run_failed(run_id, run_store, exc)
+        raise
+    try:
+        return _complete_analysis(run_id, result, run_store)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        _mark_run_failed(run_id, run_store, exc)
+        raise
+
+
+def _mark_run_failed(run_id: str, store: RunStore, error: Exception) -> None:
+    run = store.get_run(run_id)
+    if run is None:
+        raise LookupError(f"Saved PRD run not found: {run_id}")
+    state = {**run.state, "last_error": str(error)}
+    store.save_checkpoint(
+        run_id,
+        state,
+        next_stage=run.next_stage,
+        status="failed",
+    )
+
+
+def _clarification_response(run: StoredRun) -> dict:
+    report = run.state.get("analyst_report")
+    if not isinstance(report, AnalystReport):
+        raise TypeError("The saved run has no clarification questions.")
+    if not report.clarification_questions:
+        raise ValueError("The saved run has no outstanding clarification questions.")
+    return {
+        "status": "clarification",
+        "run_id": run.run_id,
+        "questions": [
+            question.model_dump(mode="json")
+            for question in report.clarification_questions
+        ],
+    }
+
+
+def _complete_analysis(run_id: str, result: dict, store: RunStore) -> dict:
     engineering = result["engineer_output"]
     validation = result["validator_result"]
-    human_escalation = result.get("human_escalation", [])
+    human_escalation = list(result.get("human_escalation", []))
+    source_extraction = result.get("source_extraction")
+    extraction_details = (
+        source_extraction if isinstance(source_extraction, dict) else {}
+    )
+    ocr_warnings = extraction_details.get("warnings", [])
+    human_escalation.extend(ocr_warnings)
     report = {
         "status": "complete",
+        "run_id": run_id,
+        "source_filename": result.get("source_filename", "uploaded.pdf"),
+        "source_extraction": source_extraction,
         "analyst_report": result["analyst_report"].model_dump(mode="json"),
         "engineering_output": engineering.model_dump(mode="json"),
         "validation_result": validation.model_dump(mode="json"),
         "rounds": result["round"],
+        "clarification_answers": result.get("clarification_answers", []),
         "human_escalation": human_escalation,
         "requires_human_review": not validation.passed or bool(human_escalation),
         "improved_pdf_base64": base64.b64encode(
@@ -91,9 +273,11 @@ def analyze_pdf(pdf_bytes: bytes, answers: list[dict[str, str]]) -> dict:
                 validation_score=validation.score,
                 validation_passed=validation.passed and not human_escalation,
                 human_escalation=human_escalation,
+                ocr_pages=extraction_details.get("ocr_pages", []),
             )
         ).decode("ascii"),
     }
+    store.save_report(run_id, report)
     return report
 
 
@@ -115,6 +299,36 @@ class Handler(BaseHTTPRequestHandler):
         self._respond(status, body, "application/json; charset=utf-8")
 
     def do_GET(self) -> None:
+        if self.path == "/api/runs":
+            if not self._is_local_request():
+                self._respond_json(
+                    403, {"error": "Only local browser requests are allowed."}
+                )
+                return
+            runs = []
+            for run in get_run_store().list_resumable_runs():
+                analyst_report = run.state.get("analyst_report")
+                questions = (
+                    [
+                        question.model_dump(mode="json")
+                        for question in analyst_report.clarification_questions
+                    ]
+                    if isinstance(analyst_report, AnalystReport)
+                    else []
+                )
+                runs.append(
+                    {
+                        "run_id": run.run_id,
+                        "source_filename": run.source_filename,
+                        "status": run.status,
+                        "next_stage": run.next_stage,
+                        "updated_at": run.updated_at,
+                        "last_error": run.state.get("last_error"),
+                        "questions": questions,
+                    }
+                )
+            self._respond_json(200, {"runs": runs})
+            return
         if self.path != "/":
             self._respond(404, b"Not found", "text/plain; charset=utf-8")
             return
@@ -122,13 +336,14 @@ class Handler(BaseHTTPRequestHandler):
         self._respond(200, page, "text/html; charset=utf-8")
 
     def do_POST(self) -> None:
-        if self.path != "/api/analyze":
-            self._respond_json(404, {"error": "Not found."})
-            return
         if not self._is_local_request():
             self._respond_json(
                 403, {"error": "Only local browser requests are allowed."}
             )
+            return
+        resume_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/resume", self.path)
+        if self.path != "/api/analyze" and resume_match is None:
+            self._respond_json(404, {"error": "Not found."})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -141,19 +356,52 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "Request must contain a PDF no larger than 10 MB."},
             )
             return
+        body = self.rfile.read(length)
+        if resume_match is not None:
+            self._resume_post(resume_match.group(1), body)
+            return
         try:
             filename, pdf_bytes, answers = parse_pdf_upload(
                 self.headers.get("Content-Type", ""),
-                self.rfile.read(length),
+                body,
             )
-            result = analyze_pdf(pdf_bytes, answers)
+            result = analyze_pdf(pdf_bytes, answers, filename)
         except (OSError, ValueError) as exc:
             self._respond_json(400, {"error": str(exc)})
             return
         except RuntimeError as exc:
             self._respond_json(502, {"error": str(exc)})
             return
-        result["source_filename"] = filename
+        self._respond_json(200, result)
+
+    def _resume_post(self, run_id: str, body: bytes) -> None:
+        if (
+            not self.headers.get("Content-Type", "")
+            .lower()
+            .startswith("application/json")
+        ):
+            self._respond_json(415, {"error": "Resume requests must use JSON."})
+            return
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._respond_json(400, {"error": "Resume request must be valid JSON."})
+            return
+        if not isinstance(payload, dict) or set(payload) - {"answers"}:
+            self._respond_json(400, {"error": "Resume request has an invalid format."})
+            return
+        try:
+            answers = _decode_clarification_answers(payload.get("answers", []))
+            result = resume_saved_run(run_id, answers)
+        except LookupError as exc:
+            self._respond_json(404, {"error": str(exc)})
+            return
+        except (OSError, ValueError) as exc:
+            self._respond_json(400, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self._respond_json(502, {"error": str(exc)})
+            return
         self._respond_json(200, result)
 
     def _is_local_request(self) -> bool:

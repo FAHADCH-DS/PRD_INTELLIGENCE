@@ -1,13 +1,287 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ClarificationQuestion": {
+      "properties": {
+        "question_id": {
+          "minLength": 1,
+          "title": "Question Id",
+          "type": "string"
+        },
+        "requirement_id": {
+          "minLength": 1,
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "question": {
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "ambiguity_or_missing_information": {
+          "minLength": 1,
+          "title": "Ambiguity Or Missing Information",
+          "type": "string"
+        },
+        "why_needed": {
+          "minLength": 1,
+          "title": "Why Needed",
+          "type": "string"
+        },
+        "suggested_answer_options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Answer Options",
+          "type": "array"
+        },
+        "allows_custom_answer": {
+          "title": "Allows Custom Answer",
+          "type": "boolean"
+        },
+        "skippable": {
+          "title": "Skippable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "question_id",
+        "requirement_id",
+        "question",
+        "ambiguity_or_missing_information",
+        "why_needed",
+        "suggested_answer_options",
+        "allows_custom_answer",
+        "skippable"
+      ],
+      "title": "ClarificationQuestion",
+      "type": "object"
+    },
+    "DefectType": {
+      "enum": [
+        "ambiguous",
+        "missing",
+        "incorrect",
+        "conflicting"
+      ],
+      "title": "DefectType",
+      "type": "string"
+    },
+    "Issue": {
+      "properties": {
+        "issue_id": {
+          "minLength": 1,
+          "title": "Issue Id",
+          "type": "string"
+        },
+        "requirement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requirement Id"
+        },
+        "source_location": {
+          "minLength": 1,
+          "title": "Source Location",
+          "type": "string"
+        },
+        "original_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Original Text"
+        },
+        "defect_type": {
+          "$ref": "#/$defs/DefectType"
+        },
+        "issue_type": {
+          "$ref": "#/$defs/IssueType"
+        },
+        "severity": {
+          "$ref": "#/$defs/IssueSeverity"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "business_impact": {
+          "minLength": 1,
+          "title": "Business Impact",
+          "type": "string"
+        },
+        "technical_impact": {
+          "minLength": 1,
+          "title": "Technical Impact",
+          "type": "string"
+        },
+        "suggestion": {
+          "minLength": 1,
+          "title": "Suggestion",
+          "type": "string"
+        },
+        "stakeholder_clarification_required": {
+          "title": "Stakeholder Clarification Required",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "issue_id",
+        "source_location",
+        "original_text",
+        "defect_type",
+        "issue_type",
+        "severity",
+        "description",
+        "business_impact",
+        "technical_impact",
+        "suggestion",
+        "stakeholder_clarification_required"
+      ],
+      "title": "Issue",
+      "type": "object"
+    },
+    "IssueSeverity": {
+      "enum": [
+        "blocker",
+        "high",
+        "medium",
+        "low"
+      ],
+      "title": "IssueSeverity",
+      "type": "string"
+    },
+    "IssueType": {
+      "enum": [
+        "ambiguity",
+        "completeness",
+        "verifiability",
+        "atomicity",
+        "consistency",
+        "feasibility",
+        "authority",
+        "traceability",
+        "exceptions",
+        "terminology"
+      ],
+      "title": "IssueType",
+      "type": "string"
+    },
+    "SourceStatement": {
+      "properties": {
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "original_requirement_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Requirement Id"
+        },
+        "classification": {
+          "$ref": "#/$defs/StatementClassification"
+        },
+        "original_text": {
+          "minLength": 1,
+          "title": "Original Text",
+          "type": "string"
+        },
+        "source_location": {
+          "minLength": 1,
+          "title": "Source Location",
+          "type": "string"
+        },
+        "classification_reason": {
+          "minLength": 1,
+          "title": "Classification Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "classification",
+        "original_text",
+        "source_location",
+        "classification_reason"
+      ],
+      "title": "SourceStatement",
+      "type": "object"
+    },
+    "StatementClassification": {
+      "enum": [
+        "functional_requirement",
+        "non_functional_requirement",
+        "business_rule",
+        "constraint",
+        "assumption",
+        "suggestion",
+        "background",
+        "explanatory",
+        "other"
+      ],
+      "title": "StatementClassification",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "issues": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "source_statements": {
+      "items": {
+        "$ref": "#/$defs/SourceStatement"
+      },
+      "title": "Source Statements",
+      "type": "array"
+    },
+    "missing_sections": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Sections",
+      "type": "array"
+    },
+    "clarification_questions": {
+      "items": {
+        "$ref": "#/$defs/ClarificationQuestion"
+      },
+      "title": "Clarification Questions",
+      "type": "array"
+    },
+    "vague_terms": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Vague Terms",
+      "type": "array"
+    }
+  },
+  "required": [
+    "issues"
+  ],
   "title": "AnalystReport",
   "type": "object",
-  "required": ["issues", "missing_sections", "clarification_questions", "vague_terms"],
-  "properties": {
-    "issues": {"type": "array", "items": {"$ref": "issue.schema.json"}},
-    "missing_sections": {"type": "array", "items": {"type": "string"}},
-    "clarification_questions": {"type": "array", "items": {"type": "string"}},
-    "vague_terms": {"type": "array", "items": {"type": "string"}}
-  },
-  "additionalProperties": false
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }
