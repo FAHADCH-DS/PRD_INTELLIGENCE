@@ -17,6 +17,7 @@ class PipelineState(TypedDict, total=False):
     round: int
     human_escalation: list[str]
     clarification_answers: list[dict[str, str]]
+    continue_on_clarifications: bool
 
 
 def chunk_prd(prd: str, max_chars: int = 8_000) -> list[str]:
@@ -100,6 +101,8 @@ def clarification_gate(state: PipelineState) -> PipelineState:
         "analyst_report", AnalystReport(issues=[])
     ).clarification_questions
     if questions:
+        if state.get("continue_on_clarifications", False):
+            return state
         raise HumanClarificationRequired(questions)
     return state
 
@@ -142,6 +145,9 @@ def validator_node(state: PipelineState) -> PipelineState:
 
 def route_after_validation(state: PipelineState) -> str:
     result = state["validator_result"]
+    questions = state["analyst_report"].clarification_questions
+    if state.get("continue_on_clarifications", False) and questions:
+        return "human"
     unresolved = result.unresolved_tbcs or result.unsupported_assumptions
     if unresolved:
         return "human"
@@ -155,6 +161,8 @@ def route_after_validation(state: PipelineState) -> str:
 def human_escalation_node(state: PipelineState) -> PipelineState:
     result = state["validator_result"]
     items = result.unresolved_tbcs + result.unsupported_assumptions
+    if state.get("continue_on_clarifications", False):
+        items.extend(state["analyst_report"].clarification_questions)
     if not items:
         items = [
             (

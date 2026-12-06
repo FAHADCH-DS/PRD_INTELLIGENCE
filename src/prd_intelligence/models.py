@@ -35,7 +35,9 @@ class Issue(BaseModel):
 
 class RequirementRecord(BaseModel):
     requirement_id: str
-    priority: Literal["Must", "Should", "Could", "Won't"]
+    priority: Literal["Must", "Should", "Could", "Won't", "TBC - stakeholder"] = (
+        "TBC - stakeholder"
+    )
     source_location: str
     source_text: str
     acceptance_criteria: list[str]

@@ -65,25 +65,32 @@ def analyze_pdf(pdf_bytes: bytes, answers: list[dict[str, str]]) -> dict:
     source_text = extract_prd_text(pdf_bytes)
     try:
         result = build_pipeline().invoke(
-            {"original_prd": source_text, "clarification_answers": answers}
+            {
+                "original_prd": source_text,
+                "clarification_answers": answers,
+                "continue_on_clarifications": True,
+            }
         )
     except HumanClarificationRequired as exc:
         return {"status": "clarification", "questions": exc.questions}
 
     engineering = result["engineer_output"]
+    validation = result["validator_result"]
+    human_escalation = result.get("human_escalation", [])
     report = {
         "status": "complete",
         "analyst_report": result["analyst_report"].model_dump(mode="json"),
         "engineering_output": engineering.model_dump(mode="json"),
-        "validation_result": result["validator_result"].model_dump(mode="json"),
+        "validation_result": validation.model_dump(mode="json"),
         "rounds": result["round"],
-        "human_escalation": result.get("human_escalation", []),
+        "human_escalation": human_escalation,
+        "requires_human_review": not validation.passed or bool(human_escalation),
         "improved_pdf_base64": base64.b64encode(
             generate_prd_pdf(
                 engineering.final_prd,
-                validation_score=result["validator_result"].score,
-                validation_passed=result["validator_result"].passed,
-                human_escalation=result.get("human_escalation", []),
+                validation_score=validation.score,
+                validation_passed=validation.passed and not human_escalation,
+                human_escalation=human_escalation,
             )
         ).decode("ascii"),
     }
@@ -140,8 +147,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(length),
             )
             result = analyze_pdf(pdf_bytes, answers)
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             self._respond_json(400, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self._respond_json(502, {"error": str(exc)})
             return
         result["source_filename"] = filename
         self._respond_json(200, result)

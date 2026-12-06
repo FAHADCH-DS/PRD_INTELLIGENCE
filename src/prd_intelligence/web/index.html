@@ -115,6 +115,7 @@
         app. Do not upload confidential information unless permitted by your
         organization.
       </p>
+      <p>Missing source facts will be marked <code>[TBC - stakeholder]</code> and listed for review. The app creates a draft without asking you to repeat the project's documented PRD rules.</p>
 
       <form id="upload-form">
         <label for="pdf-file">Choose your PRD PDF (maximum 10 MB)</label>
@@ -124,13 +125,6 @@
 
       <p id="status" role="status" aria-live="polite"></p>
       <p id="error" class="error" role="alert"></p>
-
-      <section id="clarification-panel" class="box hidden" aria-labelledby="questions-title">
-        <h2 id="questions-title">Stakeholder clarification needed</h2>
-        <p>Answer these questions using approved project information, then continue.</p>
-        <div id="questions"></div>
-        <button id="submit-answers" type="button">Submit answers and continue</button>
-      </section>
 
       <section id="results" class="hidden" aria-labelledby="results-title" tabindex="-1">
         <div class="box">
@@ -151,16 +145,11 @@
       const analyzeButton = document.getElementById("analyze");
       const status = document.getElementById("status");
       const error = document.getElementById("error");
-      const clarificationPanel = document.getElementById("clarification-panel");
-      const questions = document.getElementById("questions");
       const results = document.getElementById("results");
-      let answers = [];
       let lastResult = null;
 
       fileInput.addEventListener("change", () => {
-        answers = [];
         lastResult = null;
-        clarificationPanel.classList.add("hidden");
         results.classList.add("hidden");
         error.textContent = "";
         status.textContent = "";
@@ -172,23 +161,7 @@
         link.href = url;
         link.download = filename;
         link.click();
-        URL.revokeObjectURL(url);
-      }
-
-      function showClarifications(items) {
-        questions.replaceChildren();
-        items.forEach((question, index) => {
-          const label = document.createElement("label");
-          label.htmlFor = `answer-${index}`;
-          label.textContent = question;
-          const textarea = document.createElement("textarea");
-          textarea.id = `answer-${index}`;
-          textarea.dataset.question = question;
-          textarea.placeholder = "Enter an approved stakeholder answer";
-          questions.append(label, textarea);
-        });
-        clarificationPanel.classList.remove("hidden");
-        document.getElementById("submit-answers").focus();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
       form.addEventListener("submit", async (event) => {
@@ -207,7 +180,6 @@
 
         const formData = new FormData();
         formData.append("file", file);
-        formData.append("answers", JSON.stringify(answers));
         analyzeButton.disabled = true;
         status.textContent = "Analyzing the PDF. This may take a few minutes...";
         try {
@@ -220,16 +192,15 @@
             throw new Error(result.error || `Request failed (${response.status}).`);
           }
           if (result.status === "clarification") {
-            showClarifications(result.questions);
-            status.textContent = "Stakeholder answers are needed to continue.";
-            return;
+            throw new Error(
+              `Draft could not be generated. Review these questions: ${result.questions.join("; ")}`,
+            );
           }
 
           lastResult = result;
-          clarificationPanel.classList.add("hidden");
           document.getElementById("score").textContent =
             `Score: ${result.validation_result.score}/100 — ` +
-            (result.validation_result.passed ? "validation passed" : "human review required");
+            (result.requires_human_review ? "human review required" : "validation passed");
           document.getElementById("escalations").textContent =
             result.human_escalation.length
               ? `Needs human review: ${result.human_escalation.join("; ")}`
@@ -245,15 +216,6 @@
         } finally {
           analyzeButton.disabled = false;
         }
-      });
-
-      document.getElementById("submit-answers").addEventListener("click", () => {
-        answers = Array.from(questions.querySelectorAll("textarea")).map((field) => ({
-          question: field.dataset.question,
-          answer: field.value.trim(),
-        }));
-        clarificationPanel.classList.add("hidden");
-        form.requestSubmit();
       });
 
       document.getElementById("download-pdf").addEventListener("click", () => {

@@ -1,7 +1,12 @@
 import json
 
 import pytest
-from prd_intelligence.models import AnalystReport, EngineeringOutput, ValidationResult
+from prd_intelligence.models import (
+    AnalystReport,
+    EngineeringOutput,
+    RequirementRecord,
+    ValidationResult,
+)
 from prd_intelligence.workflow import (
     HumanClarificationRequired,
     build_pipeline,
@@ -126,6 +131,42 @@ def test_pipeline_pauses_for_stakeholder_clarification(monkeypatch):
     monkeypatch.setattr("prd_intelligence.workflow.invoke_structured", fake_invoke)
     with pytest.raises(HumanClarificationRequired, match="clarification"):
         build_pipeline().invoke({"original_prd": "Store data."})
+
+
+def test_web_mode_generates_draft_and_escalates_missing_facts(monkeypatch):
+    question = "What is the maximum title length?"
+
+    def fake_invoke(_prompt, _payload, response_model):
+        if response_model is AnalystReport:
+            return AnalystReport(issues=[], clarification_questions=[question])
+        if response_model is EngineeringOutput:
+            return EngineeringOutput(
+                final_prd="# Draft\n\nTitle limit: [TBC - stakeholder].",
+                requirements=[],
+            )
+        if response_model is ValidationResult:
+            return ValidationResult(passed=True, score=90)
+        raise AssertionError(f"Unexpected model: {response_model}")
+
+    monkeypatch.setattr("prd_intelligence.workflow.invoke_structured", fake_invoke)
+    result = build_pipeline().invoke(
+        {"original_prd": "Users can create tasks.", "continue_on_clarifications": True}
+    )
+
+    assert result["engineer_output"].final_prd.startswith("# Draft")
+    assert result["human_escalation"] == [question]
+
+
+def test_missing_requirement_priority_is_marked_tbc():
+    requirement = RequirementRecord(
+        requirement_id="REQ-1",
+        source_location="line 1",
+        source_text="The system shall create a task.",
+        acceptance_criteria=["A task is created."],
+        verification_method="Functional test",
+    )
+
+    assert requirement.priority == "TBC - stakeholder"
 
 
 def test_pipeline_escalates_after_three_failed_validation_rounds(monkeypatch):

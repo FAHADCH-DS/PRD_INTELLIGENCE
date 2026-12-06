@@ -5,7 +5,7 @@ A Python/LangGraph pipeline that analyzes, improves, and independently validates
 ## What it does
 
 1. **Analyst** checks PRD quality, completeness, authority, testability, traceability, and ambiguity.
-2. **Clarification gate** pauses when stakeholders must supply facts instead of allowing the system to guess.
+2. **Clarification gate** prevents the CLI from guessing when stakeholders must supply facts. The web app still produces a draft and flags unavailable facts as `[TBC - stakeholder]` for review.
 3. **Engineer** produces a structured PRD and requirement records while preserving traceability.
 4. **Validator** independently scores the original and final PRDs. Failed validation gets up to three engineering rounds before human escalation.
 
@@ -42,7 +42,7 @@ Start the browser interface from the project folder:
 prd-intelligence-web
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765), choose a text-based PRD PDF, and select **Analyze and create improved PDF**. Download the newly typeset improved PRD PDF and its JSON analysis report from the results page. The PDF includes the validation score and any items needing stakeholder review. The server binds to loopback only and processes uploaded files in memory; it does not save the source PDF or generated files to disk.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765), choose a text-based PRD PDF, and select **Analyze and create improved PDF**. The web app follows the documented PRD rules and returns a draft in one run; it does not stop to ask about ordinary details absent from the source. It marks those details `[TBC - stakeholder]` and lists them for review rather than inventing answers. Download the newly typeset improved PRD PDF and its JSON analysis report from the results page. The PDF includes the validation score and any items needing stakeholder review. The server binds to loopback only and processes uploaded files in memory; it does not save the source PDF or generated files to disk.
 
 PDF input is limited to 10 MB, 250 pages, and 500,000 extracted characters. The input must contain selectable text on every page. Scanned or image-only pages require OCR before upload. Output is a clean, newly typeset PDF; it does not preserve the source PDF's original layout or graphics.
 

@@ -94,6 +94,7 @@ def test_web_analysis_returns_pdf_and_report(monkeypatch):
     class FakePipeline:
         def invoke(self, state):
             assert "Original requirements." in state["original_prd"]
+            assert state["continue_on_clarifications"] is True
             return {
                 "analyst_report": AnalystReport(issues=[]),
                 "engineer_output": EngineeringOutput(
@@ -111,6 +112,7 @@ def test_web_analysis_returns_pdf_and_report(monkeypatch):
 
     assert result["status"] == "complete"
     assert result["validation_result"]["passed"]
+    assert result["requires_human_review"] is False
     extracted = "\n".join(
         page.extract_text() or "" for page in PdfReader(io.BytesIO(output_pdf)).pages
     )
