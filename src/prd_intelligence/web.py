@@ -1,11 +1,14 @@
 import argparse
 import base64
+import hmac
 import json
+import os
 import re
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from urllib.parse import urlsplit
 
 from .models import AnalystReport
 from .pdf_io import (
@@ -282,7 +285,7 @@ def _complete_analysis(run_id: str, result: dict, store: RunStore) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PRDIntelligenceLocal/1.0"
+    server_version = "PRDIntelligence/1.0"
 
     def _respond(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
@@ -299,12 +302,12 @@ class Handler(BaseHTTPRequestHandler):
         self._respond(status, body, "application/json; charset=utf-8")
 
     def do_GET(self) -> None:
+        if self.path == "/healthz":
+            self._respond_json(200, {"status": "ok"})
+            return
+        if not self._authorize_request(require_origin=False):
+            return
         if self.path == "/api/runs":
-            if not self._is_local_request():
-                self._respond_json(
-                    403, {"error": "Only local browser requests are allowed."}
-                )
-                return
             runs = []
             for run in get_run_store().list_resumable_runs():
                 analyst_report = run.state.get("analyst_report")
@@ -336,10 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         self._respond(200, page, "text/html; charset=utf-8")
 
     def do_POST(self) -> None:
-        if not self._is_local_request():
-            self._respond_json(
-                403, {"error": "Only local browser requests are allowed."}
-            )
+        if not self._authorize_request(require_origin=True):
             return
         resume_match = re.fullmatch(r"/api/runs/([0-9a-fA-F-]{36})/resume", self.path)
         if self.path != "/api/analyze" and resume_match is None:
@@ -373,6 +373,65 @@ class Handler(BaseHTTPRequestHandler):
             self._respond_json(502, {"error": str(exc)})
             return
         self._respond_json(200, result)
+
+    def _authorize_request(self, require_origin: bool) -> bool:
+        if not _public_mode_enabled():
+            if self._is_local_request():
+                return True
+            self._respond_json(
+                403, {"error": "Only local browser requests are allowed."}
+            )
+            return False
+
+        username = os.environ.get("PRD_INTELLIGENCE_AUTH_USERNAME", "")
+        password = os.environ.get("PRD_INTELLIGENCE_AUTH_PASSWORD", "")
+        authorization = self.headers.get("Authorization", "")
+        scheme, separator, token = authorization.partition(" ")
+        try:
+            supplied = base64.b64decode(token, validate=True)
+        except (ValueError, base64.binascii.Error):
+            supplied = b""
+        expected = f"{username}:{password}".encode()
+        if (
+            not separator
+            or scheme.lower() != "basic"
+            or not hmac.compare_digest(supplied, expected)
+        ):
+            self._respond_basic_challenge()
+            return False
+
+        origin = self.headers.get("Origin")
+        if require_origin and not origin:
+            self._respond_json(403, {"error": "A same-origin request is required."})
+            return False
+        if origin:
+            try:
+                parsed_origin = urlsplit(origin)
+            except ValueError:
+                parsed_origin = None
+            host = self.headers.get("Host", "").lower()
+            if (
+                parsed_origin is None
+                or parsed_origin.scheme != "https"
+                or parsed_origin.netloc.lower() != host
+            ):
+                self._respond_json(403, {"error": "A same-origin request is required."})
+                return False
+        return True
+
+    def _respond_basic_challenge(self) -> None:
+        body = json.dumps({"error": "Authentication required."}).encode("utf-8")
+        self.send_response(401)
+        self.send_header(
+            "WWW-Authenticate", 'Basic realm="PRD Intelligence", charset="UTF-8"'
+        )
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _resume_post(self, run_id: str, body: bytes) -> None:
         if (
@@ -432,8 +491,26 @@ def main(argv: list[str] | None = None) -> None:
         "--port", type=int, default=8765, help="Local port (default: 8765)."
     )
     args = parser.parse_args(argv)
-    if args.host not in {"127.0.0.1", "localhost"}:
-        parser.error("The web interface only supports a local loopback bind address.")
+    if _public_mode_enabled():
+        if args.host != "0.0.0.0":
+            parser.error("Public mode must bind to 0.0.0.0.")
+        username = os.environ.get("PRD_INTELLIGENCE_AUTH_USERNAME", "")
+        password = os.environ.get("PRD_INTELLIGENCE_AUTH_PASSWORD", "")
+        if (
+            not username
+            or ":" in username
+            or len(password) < 16
+            or any(ord(character) < 32 for character in password)
+        ):
+            parser.error(
+                "Public mode requires PRD_INTELLIGENCE_AUTH_USERNAME and "
+                "PRD_INTELLIGENCE_AUTH_PASSWORD of at least 16 characters; "
+                "the username must not contain ':'."
+            )
+    elif args.host not in {"127.0.0.1", "localhost"}:
+        parser.error(
+            "Non-loopback binding requires PRD_INTELLIGENCE_PUBLIC_MODE=true."
+        )
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535.")
 
@@ -449,6 +526,14 @@ def main(argv: list[str] | None = None) -> None:
         print("\nStopping PRD Intelligence local server.", flush=True)
     finally:
         server.server_close()
+
+
+def _public_mode_enabled() -> bool:
+    return os.environ.get("PRD_INTELLIGENCE_PUBLIC_MODE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 if __name__ == "__main__":

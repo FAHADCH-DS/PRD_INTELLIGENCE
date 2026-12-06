@@ -8,6 +8,16 @@ from prd_intelligence.models import (
 from prd_intelligence.storage import RunStore
 
 
+def test_run_store_uses_configured_data_directory(monkeypatch, tmp_path):
+    data_dir = tmp_path / "persistent"
+    monkeypatch.setenv("PRD_INTELLIGENCE_DATA_DIR", str(data_dir))
+
+    store = RunStore()
+
+    assert store.path == data_dir / "runs.sqlite3"
+    assert store.path.exists()
+
+
 def test_run_store_persists_typed_agent_outputs_and_status(tmp_path):
     database_path = tmp_path / "runs.sqlite3"
     store = RunStore(database_path)

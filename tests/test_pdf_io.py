@@ -4,6 +4,7 @@ import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import pytest
@@ -39,6 +40,9 @@ from prd_intelligence.web import (
     analyze_pdf,
     parse_pdf_upload,
     resume_saved_run,
+)
+from prd_intelligence.web import (
+    main as web_main,
 )
 
 
@@ -632,6 +636,76 @@ def test_web_api_lists_and_restores_incomplete_run(monkeypatch, tmp_path):
     assert restored["questions"][0]["question_id"] == "Q-001-001"
     assert "improved_pdf_base64" not in restored
     assert store.get_run(run_id).status == "awaiting_clarification"
+
+
+def test_public_web_requires_auth_and_same_origin(monkeypatch):
+    monkeypatch.setenv("PRD_INTELLIGENCE_PUBLIC_MODE", "true")
+    monkeypatch.setenv("PRD_INTELLIGENCE_AUTH_USERNAME", "reviewer")
+    password = "a-long-test-password-123"
+    monkeypatch.setenv("PRD_INTELLIGENCE_AUTH_PASSWORD", password)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        with pytest.raises(HTTPError) as unauthorized:
+            urlopen(base_url, timeout=5)
+        assert unauthorized.value.code == 401
+        assert unauthorized.value.headers["WWW-Authenticate"].startswith("Basic ")
+
+        with urlopen(f"{base_url}/healthz", timeout=5) as response:
+            assert json.loads(response.read()) == {"status": "ok"}
+
+        credentials = base64.b64encode(
+            f"reviewer:{password}".encode()
+        ).decode("ascii")
+        auth_header = {"Authorization": f"Basic {credentials}"}
+        with urlopen(Request(base_url, headers=auth_header), timeout=5) as response:
+            assert response.status == 200
+
+        request = Request(
+            f"{base_url}/api/analyze",
+            data=b"{}",
+            headers={
+                **auth_header,
+                "Content-Type": "application/json",
+                "Origin": base_url,
+            },
+            method="POST",
+        )
+        with pytest.raises(HTTPError) as cross_origin:
+            urlopen(request, timeout=5)
+        assert cross_origin.value.code == 403
+
+        request = Request(
+            f"{base_url}/not-found",
+            data=b"{}",
+            headers={
+                **auth_header,
+                "Content-Type": "application/json",
+                "Origin": f"https://127.0.0.1:{server.server_port}",
+            },
+            method="POST",
+        )
+        with pytest.raises(HTTPError) as same_origin:
+            urlopen(request, timeout=5)
+        assert same_origin.value.code == 404
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
+def test_public_web_rejects_short_auth_password(monkeypatch):
+    monkeypatch.setenv("PRD_INTELLIGENCE_PUBLIC_MODE", "true")
+    monkeypatch.setenv("PRD_INTELLIGENCE_AUTH_USERNAME", "reviewer")
+    monkeypatch.setenv("PRD_INTELLIGENCE_AUTH_PASSWORD", "too-short")
+
+    with pytest.raises(SystemExit) as error:
+        web_main(["--host", "0.0.0.0"])
+
+    assert error.value.code == 2
 
 
 def test_web_finishes_saved_run_without_reexecuting_agents(monkeypatch, tmp_path):

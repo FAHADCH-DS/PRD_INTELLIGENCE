@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: prd-intelligence
+    runtime: python
+    plan: 1c-2g
+    buildCommand: python -m pip install .
+    startCommand: python -m prd_intelligence.web --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PRD_INTELLIGENCE_PUBLIC_MODE
+        value: "true"
+      - key: PRD_INTELLIGENCE_DATA_DIR
+        value: /var/data/prd-intelligence
+      - key: PRD_INTELLIGENCE_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: PRD_INTELLIGENCE_MODEL
+        value: gemini-3.5-flash-lite
+      - key: PRD_INTELLIGENCE_API_KEY
+        sync: false
+      - key: PRD_INTELLIGENCE_AUTH_USERNAME
+        sync: false
+      - key: PRD_INTELLIGENCE_AUTH_PASSWORD
+        sync: false
+    disk:
+      name: prd-intelligence-data
+      mountPath: /var/data
+      sizeGB: 1

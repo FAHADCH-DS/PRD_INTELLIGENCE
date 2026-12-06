@@ -45,7 +45,13 @@ def _collect_clarifications(
         print(f"Why needed: {question.why_needed}")
         if question.suggested_answer_options:
             print("Suggested options: " + "; ".join(question.suggested_answer_options))
-        answer = input(f"{question.question}\nAnswer or type 'skip': ").strip()
+        try:
+            answer = input(f"{question.question}\nAnswer or type 'skip': ").strip()
+        except EOFError as exc:
+            raise RuntimeError(
+                "No clarification response was received. Resume the saved run "
+                f"interactively with `prd-intelligence --resume {run_id}`."
+            ) from exc
         skipped = answer.lower() == "skip" or not answer
         answers.append(
             {

@@ -52,6 +52,12 @@ PDF input is limited to 10 MB, 250 pages, and 500,000 extracted or OCR'd charact
 
 Extracted/OCR'd text is sent to the configured model API for analysis and improvement; original page images remain local. OCR currently uses English/Chinese models. Do not upload confidential information unless permitted by your organization. Review OCR-derived text, the validation result, and any stakeholder escalations before treating the generated document as approved or correct.
 
+## Deploy on Render
+
+The repository includes a `render.yaml` Blueprint for a secured Render web service. In Render, create a new Blueprint from this GitHub repository and provide the requested `PRD_INTELLIGENCE_API_KEY`, `PRD_INTELLIGENCE_AUTH_USERNAME`, and `PRD_INTELLIGENCE_AUTH_PASSWORD` values in Render's environment setup. Use a unique password of at least 16 characters; do not reuse an account password. The Gemini model and API endpoint are preconfigured. The service uses HTTPS at Render's edge, requires HTTP Basic authentication, and accepts state-changing requests only from the same HTTPS origin. `/healthz` is an unauthenticated health-check endpoint and does not expose PRD data.
+
+The Blueprint selects a 1 CPU / 2 GB web instance and a 1 GB persistent disk for OCR and resumable-run storage. Render currently lists this compute at about $25/month and SSD storage at $0.25/GB/month ([Render pricing](https://render.com/pricing)); check the current estimate in Render before creating the service. Model API usage is billed separately. Run data, including extracted PRD text and generated reports, is stored in plaintext SQLite under `/var/data/prd-intelligence`; anyone who has the shared Basic Auth credentials can access the same app and saved runs. This is a single-user/private-demo setup, not a multi-tenant service. Do not upload confidential PRDs unless permitted by your organization.
+
 ## Run from the command line
 
 ```powershell

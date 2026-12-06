@@ -278,6 +278,39 @@ def test_model_call_requires_api_key(monkeypatch, tmp_path):
         llm.invoke_structured("Analyze.", {}, AnalystReport)
 
 
+def test_cli_reports_resume_instructions_when_clarification_input_ends(
+    monkeypatch, tmp_path
+):
+    question = ClarificationQuestion(
+        question_id="Q-001-001",
+        requirement_id="ORIG-REQ-001",
+        question="What is the intended behavior?",
+        ambiguity_or_missing_information="The source has two possible meanings.",
+        why_needed="The system behavior depends on the answer.",
+        suggested_answer_options=[],
+        allows_custom_answer=True,
+        skippable=True,
+    )
+
+    class InteractiveInput:
+        def isatty(self):
+            return True
+
+    def end_input(_prompt):
+        raise EOFError
+
+    monkeypatch.setattr(cli.sys, "stdin", InteractiveInput())
+    monkeypatch.setattr("builtins.input", end_input)
+
+    with pytest.raises(RuntimeError, match="prd-intelligence --resume run-id"):
+        cli._collect_clarifications(
+            [question],
+            {},
+            "run-id",
+            RunStore(tmp_path / "runs.sqlite3"),
+        )
+
+
 def test_gemini_setup_saves_key_outside_project(monkeypatch, tmp_path):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setattr("getpass.getpass", lambda _prompt: "local-test-key")

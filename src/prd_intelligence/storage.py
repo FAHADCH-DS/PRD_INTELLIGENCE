@@ -41,6 +41,10 @@ class StoredRun:
 
 
 def default_run_store_path() -> Path:
+    data_dir = os.environ.get("PRD_INTELLIGENCE_DATA_DIR")
+    if data_dir:
+        return Path(data_dir) / "runs.sqlite3"
+
     appdata = os.environ.get("APPDATA")
     if appdata:
         data_dir = Path(appdata)
