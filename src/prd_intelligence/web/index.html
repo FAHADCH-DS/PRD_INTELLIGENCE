@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PRD Intelligence</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font: 16px system-ui, "Segoe UI", sans-serif;
+        background: #10141c;
+        color: #edf2f7;
+      }
+
+      body {
+        max-width: 900px;
+        margin: 40px auto;
+        padding: 0 20px;
+      }
+
+      h1 {
+        margin-bottom: 4px;
+      }
+
+      p {
+        color: #b6c2d1;
+        line-height: 1.55;
+      }
+
+      .tag {
+        color: #9fe0c0;
+      }
+
+      .box {
+        margin: 16px 0;
+        padding: 16px;
+        border: 1px solid #344155;
+        border-radius: 8px;
+        background: #1a2230;
+      }
+
+      button {
+        margin: 12px 8px 12px 0;
+        padding: 11px 16px;
+        border: 0;
+        border-radius: 7px;
+        background: #60d394;
+        color: #08140d;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: wait;
+      }
+
+      label {
+        display: block;
+        margin: 12px 0 6px;
+        font-weight: 600;
+      }
+
+      input[type="file"],
+      textarea {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1px solid #536176;
+        border-radius: 8px;
+        padding: 12px;
+        background: #1a2230;
+        color: #fff;
+      }
+
+      textarea {
+        min-height: 90px;
+        font: 14px system-ui, "Segoe UI", sans-serif;
+      }
+
+      pre {
+        max-height: 500px;
+        overflow: auto;
+        padding: 14px;
+        border-radius: 7px;
+        background: #0b0f15;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      .error {
+        color: #ffaaa5;
+        white-space: pre-wrap;
+      }
+
+      .hidden {
+        display: none;
+      }
+
+      .small {
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>PRD Intelligence <span class="tag">· Local</span></h1>
+      <p>
+        Upload a text-based PDF requirements document. The app extracts its text,
+        analyzes and improves the PRD, then creates a clean, newly typeset PDF.
+        Scanned/image-only pages need OCR before upload.
+      </p>
+      <p class="box">
+        This interface is only available on this computer. The PDF text is sent
+        to the configured Gemini API for analysis; it is not saved by this local
+        app. Do not upload confidential information unless permitted by your
+        organization.
+      </p>
+
+      <form id="upload-form">
+        <label for="pdf-file">Choose your PRD PDF (maximum 10 MB)</label>
+        <input id="pdf-file" name="file" type="file" accept=".pdf,application/pdf" required>
+        <button id="analyze" type="submit">Analyze and create improved PDF</button>
+      </form>
+
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="error" class="error" role="alert"></p>
+
+      <section id="clarification-panel" class="box hidden" aria-labelledby="questions-title">
+        <h2 id="questions-title">Stakeholder clarification needed</h2>
+        <p>Answer these questions using approved project information, then continue.</p>
+        <div id="questions"></div>
+        <button id="submit-answers" type="button">Submit answers and continue</button>
+      </section>
+
+      <section id="results" class="hidden" aria-labelledby="results-title" tabindex="-1">
+        <div class="box">
+          <h2 id="results-title">Validation results</h2>
+          <p id="score"></p>
+          <p id="escalations"></p>
+        </div>
+        <button id="download-pdf" type="button">Download improved PDF</button>
+        <button id="download-report" type="button">Download analysis report</button>
+        <h2>Improved PRD preview</h2>
+        <pre id="preview"></pre>
+      </section>
+    </main>
+
+    <script>
+      const form = document.getElementById("upload-form");
+      const fileInput = document.getElementById("pdf-file");
+      const analyzeButton = document.getElementById("analyze");
+      const status = document.getElementById("status");
+      const error = document.getElementById("error");
+      const clarificationPanel = document.getElementById("clarification-panel");
+      const questions = document.getElementById("questions");
+      const results = document.getElementById("results");
+      let answers = [];
+      let lastResult = null;
+
+      fileInput.addEventListener("change", () => {
+        answers = [];
+        lastResult = null;
+        clarificationPanel.classList.add("hidden");
+        results.classList.add("hidden");
+        error.textContent = "";
+        status.textContent = "";
+      });
+
+      function downloadFile(filename, bytes, type) {
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+
+      function showClarifications(items) {
+        questions.replaceChildren();
+        items.forEach((question, index) => {
+          const label = document.createElement("label");
+          label.htmlFor = `answer-${index}`;
+          label.textContent = question;
+          const textarea = document.createElement("textarea");
+          textarea.id = `answer-${index}`;
+          textarea.dataset.question = question;
+          textarea.placeholder = "Enter an approved stakeholder answer";
+          questions.append(label, textarea);
+        });
+        clarificationPanel.classList.remove("hidden");
+        document.getElementById("submit-answers").focus();
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        results.classList.add("hidden");
+        const file = fileInput.files[0];
+        if (!file) {
+          error.textContent = "Choose a PDF file first.";
+          return;
+        }
+        if (!file.name.toLowerCase().endsWith(".pdf")) {
+          error.textContent = "The selected file must have a .pdf extension.";
+          return;
+        }
+
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("answers", JSON.stringify(answers));
+        analyzeButton.disabled = true;
+        status.textContent = "Analyzing the PDF. This may take a few minutes...";
+        try {
+          const response = await fetch("/api/analyze", {
+            method: "POST",
+            body: formData,
+          });
+          const result = await response.json();
+          if (!response.ok) {
+            throw new Error(result.error || `Request failed (${response.status}).`);
+          }
+          if (result.status === "clarification") {
+            showClarifications(result.questions);
+            status.textContent = "Stakeholder answers are needed to continue.";
+            return;
+          }
+
+          lastResult = result;
+          clarificationPanel.classList.add("hidden");
+          document.getElementById("score").textContent =
+            `Score: ${result.validation_result.score}/100 — ` +
+            (result.validation_result.passed ? "validation passed" : "human review required");
+          document.getElementById("escalations").textContent =
+            result.human_escalation.length
+              ? `Needs human review: ${result.human_escalation.join("; ")}`
+              : "No human-review items were reported.";
+          document.getElementById("preview").textContent =
+            result.engineering_output.final_prd;
+          results.classList.remove("hidden");
+          status.textContent = "Processing complete. Review the validation status before using the PDF.";
+          results.focus();
+        } catch (requestError) {
+          error.textContent = requestError.message;
+          status.textContent = "";
+        } finally {
+          analyzeButton.disabled = false;
+        }
+      });
+
+      document.getElementById("submit-answers").addEventListener("click", () => {
+        answers = Array.from(questions.querySelectorAll("textarea")).map((field) => ({
+          question: field.dataset.question,
+          answer: field.value.trim(),
+        }));
+        clarificationPanel.classList.add("hidden");
+        form.requestSubmit();
+      });
+
+      document.getElementById("download-pdf").addEventListener("click", () => {
+        const binary = atob(lastResult.improved_pdf_base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        const outputName = lastResult.source_filename.replace(/\.pdf$/i, ".improved.pdf");
+        downloadFile(outputName, bytes, "application/pdf");
+      });
+
+      document.getElementById("download-report").addEventListener("click", () => {
+        const report = { ...lastResult };
+        delete report.improved_pdf_base64;
+        downloadFile(
+          "prd-analysis-report.json",
+          JSON.stringify(report, null, 2),
+          "application/json",
+        );
+      });
+    </script>
+  </body>
+</html>

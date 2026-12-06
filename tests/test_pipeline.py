@@ -7,6 +7,7 @@ from prd_intelligence.workflow import (
     build_pipeline,
     chunk_prd,
 )
+from pypdf import PdfReader
 
 from prd_intelligence import cli, configure_gemini, llm
 
@@ -181,3 +182,40 @@ def test_cli_writes_improved_prd_and_json_report(tmp_path, monkeypatch):
     assert output.read_text(encoding="utf-8") == "# Improved"
     saved_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert saved_report["validation_result"]["score"] == 90
+
+
+def test_cli_accepts_pdf_and_writes_generated_pdf(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    source = tmp_path / "source.pdf"
+    buffer = BytesIO()
+    canvas = Canvas(buffer)
+    canvas.drawString(72, 720, "Source requirements.")
+    canvas.save()
+    source.write_bytes(buffer.getvalue())
+
+    result = {
+        "analyst_report": AnalystReport(issues=[]),
+        "engineer_output": EngineeringOutput(
+            final_prd="# Improved PRD\n\nPreserve approved details.",
+            requirements=[],
+        ),
+        "validator_result": ValidationResult(passed=True, score=90),
+        "round": 1,
+        "human_escalation": [],
+    }
+
+    class FakePipeline:
+        def invoke(self, state):
+            assert "Source requirements." in state["original_prd"]
+            return result
+
+    monkeypatch.setattr(cli, "build_pipeline", FakePipeline)
+    cli.main([str(source)])
+
+    output = tmp_path / "source.improved.pdf"
+    extracted = "\n".join(page.extract_text() or "" for page in PdfReader(output).pages)
+    assert "Improved PRD" in extracted
+    assert "Preserve approved details" in extracted

@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from .pdf_io import generate_prd_pdf, read_prd_file
 from .workflow import HumanClarificationRequired, build_pipeline
 
 
@@ -10,12 +11,18 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Analyze, improve, and validate a product requirements document."
     )
-    parser.add_argument("input", type=Path, help="Path to a plain-text PRD")
+    parser.add_argument(
+        "input",
+        type=Path,
+        help="Path to a text or text-based PDF requirements document",
+    )
     parser.add_argument(
         "-o",
         "--output",
         type=Path,
-        help="Path for the improved Markdown PRD (default: <input>.improved.md).",
+        help=(
+            "Path for the improved PDF or Markdown PRD (default: <input>.improved.pdf)."
+        ),
     )
     parser.add_argument(
         "--report",
@@ -26,7 +33,7 @@ def main(argv: list[str] | None = None) -> None:
 
     input_path = args.input.resolve()
     output_path = (
-        args.output or input_path.with_name(f"{input_path.stem}.improved.md")
+        args.output or input_path.with_name(f"{input_path.stem}.improved.pdf")
     ).resolve()
     report_path = (args.report or output_path.with_suffix(".report.json")).resolve()
     if input_path in (output_path, report_path):
@@ -35,7 +42,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("The PRD output and JSON report must use different paths.")
 
     try:
-        prd = input_path.read_text(encoding="utf-8")
+        prd = read_prd_file(input_path)
         pipeline = build_pipeline()
         answers: list[dict[str, str]] = []
         for _ in range(3):
@@ -71,7 +78,19 @@ def main(argv: list[str] | None = None) -> None:
         }
         output_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(engineering.final_prd, encoding="utf-8")
+        if output_path.suffix.lower() == ".pdf":
+            output_path.write_bytes(
+                generate_prd_pdf(
+                    engineering.final_prd,
+                    validation_score=validation.score,
+                    validation_passed=validation.passed,
+                    human_escalation=result.get("human_escalation", []),
+                )
+            )
+        elif output_path.suffix.lower() in {".md", ".txt"}:
+            output_path.write_text(engineering.final_prd, encoding="utf-8")
+        else:
+            raise ValueError("The improved PRD output must end in .pdf, .md, or .txt.")
         report_path.write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",

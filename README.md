@@ -34,16 +34,30 @@ The key is entered with hidden input and saved outside the project in your Windo
 
 Optional: set `PRD_INTELLIGENCE_TIMEOUT` to change the request timeout in seconds (default: `120`).
 
-## Run
+## Run the local PDF web app
+
+Start the browser interface from the project folder:
 
 ```powershell
-prd-intelligence .\input-prd.txt
+prd-intelligence-web
 ```
 
-By default, the command writes `input-prd.improved.md` and `input-prd.improved.report.json` beside the input. Set output paths explicitly with:
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765), choose a text-based PRD PDF, and select **Analyze and create improved PDF**. Download the newly typeset improved PRD PDF and its JSON analysis report from the results page. The PDF includes the validation score and any items needing stakeholder review. The server binds to loopback only and processes uploaded files in memory; it does not save the source PDF or generated files to disk.
+
+PDF input is limited to 10 MB, 250 pages, and 500,000 extracted characters. The input must contain selectable text on every page. Scanned or image-only pages require OCR before upload. Output is a clean, newly typeset PDF; it does not preserve the source PDF's original layout or graphics.
+
+The PDF text is sent to the configured model API for analysis and improvement. Do not upload confidential information unless permitted by your organization. Review the validation result and any stakeholder escalations before treating the generated document as approved or correct.
+
+## Run from the command line
 
 ```powershell
-prd-intelligence .\input-prd.txt --output .\improved-prd.md --report .\analysis.json
+prd-intelligence .\input-prd.pdf
+```
+
+The CLI accepts text files and text-based PDFs. By default, it writes `input-prd.improved.pdf` and `input-prd.improved.report.json` beside the input. To save Markdown instead:
+
+```powershell
+prd-intelligence .\input-prd.pdf --output .\improved-prd.md --report .\analysis.json
 ```
 
 The CLI asks clarification questions interactively. It writes the improved PRD and JSON report even when validation needs human review, then exits with a non-zero status for unresolved escalation or errors.
